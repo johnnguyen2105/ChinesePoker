@@ -412,7 +412,7 @@ def qa_check(run_dir, mode='daily'):
     tests = [{key: r[key] for key in ('command', 'returncode')} for r in results]
     # Python can also exit 1 before pytest starts. Keep raw output private.
     if task.get('research') and tests[0]['returncode'] == 1:
-        failed = bool(re.search(r'\b[1-9]\d* failed\b', results[0]['output']))
+        failed = results[0].get('pytest_failed') is True
         tests[0]['status'] = 'failed' if failed else 'inconclusive'
         value = {'passed': False, 'mypy': mypy, 'tests': tests}
         dump(run_dir / 'qa-tests.json', value)

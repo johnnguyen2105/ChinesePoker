@@ -658,7 +658,7 @@ jobs:
       continue-on-error: true
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
       id: qa_evidence
-      if: needs.qa.result == 'success' || needs.qa.result == 'failure'
+      if: always() && (needs.qa.result == 'success' || needs.qa.result == 'failure')
       continue-on-error: true
       with:
         name: ai-approved

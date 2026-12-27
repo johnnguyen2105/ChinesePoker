@@ -73,6 +73,9 @@ def test_report_workflow_recovery_and_replay(tmp_path, reservation, monkeypatch)
     source, folder, results = reservation
     jobs = yaml.safe_load((ROOT / '.github/workflows/ai-budget.yml').read_text())['jobs']
     steps = jobs['report']['steps']
+    evidence = next(step for step in steps if step.get('id') == 'qa_evidence')
+    assert evidence['with']['name'] == 'ai-approved'
+    assert evidence['if'] == "always() && (needs.qa.result == 'success' || needs.qa.result == 'failure')"
     recovery = next(step for step in steps if step.get('id') == 'reconcile')
     assert 'steps.reservation.outcome' in recovery['env']['RESTORED']
     assert "steps.reconcile.outcome == 'success'" in steps[-1]['if']
@@ -151,13 +154,22 @@ def test_partial_publisher_state_cannot_replace_reservation(reservation, stage):
     assert core.read(results / 'pr-state.json')['publications'][key] == checkpoint
 
 
-@pytest.mark.parametrize('code,output', [(1, '1 failed in 0.01s'), (1, 'No module named pytest'),
-                                         (2, '1 failed'), (124, 'timeout'), (-9, '')])
-def test_pytest_failure_requires_same_attempt_refusal(reservation, monkeypatch, code, output):
+@pytest.mark.parametrize('code,stdout,stderr,terminal', [
+    (1, 'FAILED tests/test_a.py::test_a\n1 failed in 0.01s\n', '', True),
+    (1, 'FAILED tests/test_a.py::test_a\n1 failed, 2 passed, 1 warning in 61.00s (0:01:01)', '', True),
+    (1, '', 'No module named pytest', False),
+    (1, 'startup: 1 failed plugin', '', False),
+    (1, '1 failed in 0.01s', '', False),
+    (1, 'FAILED tests/test_a.py::test_a\n1 failed in 0.01s\nINTERNALERROR: stopped', '', False),
+    (1, 'FAILED tests/test_a.py::test_a\n', '1 failed in 0.01s', False),
+    (2, '1 failed', '', False), (124, 'timeout', '', False), (-9, '', '', False),
+])
+def test_pytest_failure_requires_same_attempt_refusal(reservation, monkeypatch, code, stdout, stderr, terminal):
+    from types import SimpleNamespace
     source, folder, results = reservation
     monkeypatch.setattr(qa_gate, 'run_mypy', lambda root: {'status': 'passed', 'returncode': 0})
-    monkeypatch.setattr(core, 'execute_test', lambda command, *a, **kw: {
-        'command': command, 'returncode': code, 'output': output})
+    process = SimpleNamespace(returncode=code, communicate=lambda timeout: (stdout, stderr))
+    monkeypatch.setattr(subprocess, 'Popen', lambda *a, **kw: process)
     monkeypatch.setattr(qa_gate, 'run_gate', lambda *a: {'passed': False})
     monkeypatch.setattr('automation.security_scan.scan', lambda root: {})
     core.dump(folder / 'changes.json', [])
@@ -168,7 +180,7 @@ def test_pytest_failure_requires_same_attempt_refusal(reservation, monkeypatch, 
     reconcile(source, folder, results)
     record = core.read(folder / 'state.json')['tasks']['one']
     path = folder / 'qa-rejection.json'
-    if code != 1 or 'failed' not in output:
+    if not terminal:
         assert record['status'] == 'running' and not path.exists()
         return
     assert record['status'] == 'failed' and record['error'] == core.QA_REJECTION

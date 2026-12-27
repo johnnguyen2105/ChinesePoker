@@ -4,6 +4,7 @@ from pathlib import Path
 # Reviewed controller-owned argv execution; no shell or publisher credentials.
 import subprocess  # nosec B404
 import os
+import re
 import signal
 import sys
 from .codex_runner import isolated_environment
@@ -28,6 +29,14 @@ def safe_pytest(command, root):
     return [sys.executable, '-m', 'pytest', *targets, '-q', '--tb=short'] if targets else None
 
 
+def pytest_failed(stdout):
+    """Require a failed test and the final pytest -q summary on stdout."""
+    lines = stdout[-16000:].splitlines()
+    return any(line.startswith('FAILED ') for line in lines) and bool(re.fullmatch(
+        r'[1-9]\d* failed(?:, \d+ (?:passed|skipped|deselected|xfailed|xpassed|warnings?|errors?))*'
+        r' in \d+(?:\.\d+)?s(?: \(\d+:\d\d:\d\d\))?', lines[-1]))
+
+
 def execute_test(command, root, timeout=180):
     safe = safe_pytest(command, root)
     if safe is None:
@@ -38,7 +47,10 @@ def execute_test(command, root, timeout=180):
         # safe_pytest validates existing relative test targets; no shell, API key or write token.
         process = subprocess.Popen(safe, cwd=root, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)  # nosec B603
         stdout, stderr = process.communicate(timeout=timeout)
-        return {'command': command, 'returncode': process.returncode, 'output': (stdout + stderr)[-16000:]}
+        result = {'command': command, 'returncode': process.returncode, 'output': (stdout + stderr)[-16000:]}
+        if process.returncode == 1:
+            result['pytest_failed'] = pytest_failed(stdout)
+        return result
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
         process.communicate()

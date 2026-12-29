@@ -154,7 +154,21 @@ def test_partial_publisher_state_cannot_replace_reservation(reservation, stage):
     assert core.read(results / 'pr-state.json')['publications'][key] == checkpoint
 
 
+@pytest.mark.parametrize('size', [10, 17000])
+def test_failure_verdict_survives_diagnostic_limit(broken_project, size):
+    # In CI pytest includes the full exception message in the FAILED line.
+    (broken_project / 'tests/test_error.py').write_text(
+        f"import os\nos.environ['CI'] = '1'\ndef test_error(): raise ValueError('x' * {size})\n")
+    result = core.execute_test([sys.executable, '-m', 'pytest', 'tests/test_error.py'], broken_project)
+    assert result['returncode'] == 1 and result['pytest_failed']
+    assert len(result['output']) <= 16000
+    if size > 16000:
+        assert 'FAILED ' not in result['output']
+
+
 @pytest.mark.parametrize('code,stdout,stderr,terminal', [
+    (1, 'FAILED tests/test_a.py::test_a\n1 failed, 1 passed, 1 subtests passed in 0.01s', '', True),
+    (1, 'FAILED tests/test_a.py::test_a\n1 failed, 1 passed, 1 subtests passed', '', False),
     (1, 'FAILED tests/test_a.py::test_a\n1 failed in 0.01s\n', '', True),
     (1, 'FAILED tests/test_a.py::test_a\n1 failed, 2 passed, 1 warning in 61.00s (0:01:01)', '', True),
     (1, '', 'No module named pytest', False),

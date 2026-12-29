@@ -31,10 +31,12 @@ def safe_pytest(command, root):
 
 def pytest_failed(stdout):
     """Require a failed test and the final pytest -q summary on stdout."""
-    lines = stdout[-16000:].splitlines()
-    return any(line.startswith('FAILED ') for line in lines) and bool(re.fullmatch(
-        r'[1-9]\d* failed(?:, \d+ (?:passed|skipped|deselected|xfailed|xpassed|warnings?|errors?))*'
-        r' in \d+(?:\.\d+)?s(?: \(\d+:\d\d:\d\d\))?', lines[-1]))
+    if not re.search(r'^FAILED ', stdout, re.MULTILINE):
+        return False
+    summary = stdout.rstrip('\r\n').rsplit('\n', 1)[-1]
+    return bool(re.fullmatch(
+        r'[1-9]\d* failed(?:, \d+ (?:passed|skipped|deselected|xfailed|xpassed|warnings?|errors?|'
+        r'subtests (?:passed|failed|skipped)))* in \d+(?:\.\d+)?s(?: \(\d+:\d\d:\d\d\))?', summary))
 
 
 def execute_test(command, root, timeout=180):

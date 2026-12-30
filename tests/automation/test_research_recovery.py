@@ -53,6 +53,12 @@ def test_qa_check_exits_without_finalize(reservation, monkeypatch, status, code,
     assert record['attempts'] == 1
     if reason:
         assert record['status'] == 'failed' and record['error'] == core.REFUSALS[reason]
+        path = folder / 'qa-rejection.json'
+        refusal = core.read(path)
+        del refusal['reason']
+        core.dump(path, refusal)
+        with pytest.raises(ValueError, match='terminal QA'):
+            reconcile(source, folder, results)
     else:
         assert record['status'] == 'running' and not (folder / 'qa-rejection.json').exists()
 

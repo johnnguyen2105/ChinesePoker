@@ -89,7 +89,8 @@ def apply_outcome(state, folder, results):
         raise ValueError('Incomplete publication checkpoint')
     rejection = read(folder / 'qa-rejection.json')
     mypy = qa.get('mypy', {}).get('status')
-    if mypy in ('failed', 'unavailable') and (not rejection or rejection.get('reason') == 'review'):
+    expected = {'failed': 'type-error', 'unavailable': 'unavailable'}.get(mypy)
+    if expected and (not rejection or rejection.get('reason') != expected):
         raise ValueError('Missing terminal QA evidence')
     if rejection is not None:
         if rejection.get('task_id') != task_id or not matches(record, rejection):
@@ -97,10 +98,8 @@ def apply_outcome(state, folder, results):
         reason = rejection.get('reason', 'review')
         if reason not in REFUSALS or mypy == 'interrupted':
             raise ValueError('Unknown refusal reason')
-        if reason != 'review':
-            expected = 'failed' if reason == 'type-error' else 'unavailable'
-            if qa.get('passed') is not False or mypy != expected:
-                raise ValueError('Missing mypy refusal evidence')
+        if reason != 'review' and (qa.get('passed') is not False or reason != expected):
+            raise ValueError('Missing mypy refusal evidence')
         record.update(status='failed', error=REFUSALS[reason],
                       finished_at=terminal_time(record, rejection['finished_at']))
 

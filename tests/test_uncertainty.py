@@ -92,3 +92,41 @@ def test_pilot_cannot_overwrite_a_previous_report(tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         uncertainty.main()
     assert output.read_text() == 'original'
+
+
+def test_pilot_commits_both_choices_before_scoring_and_enforces_deadline(tradeoff, monkeypatch):
+    pair, sample = tradeoff
+    monkeypatch.setattr(uncertainty, 'DEALS', 2)
+    monkeypatch.setattr(uncertainty, 'BUDGET', 2)
+    monkeypatch.setattr(uncertainty.research, '_git', lambda *args: b'a' * 40)
+    monkeypatch.setattr(uncertainty.research, 'pinned_revisions', lambda *a, **kw: {})
+    monkeypatch.setattr(uncertainty, 'enumerate_layouts', lambda hand, rules: pair)
+    observations = [(pair.hand, sample.tolist(), seed) for seed in (123, 456)]
+    monkeypatch.setattr(uncertainty.research, 'cases', lambda *args: (observations, [(1, 2), (3, 4)]))
+    original = uncertainty.choose
+    choices = []
+
+    def choose(layouts, ranks, seed, stable):
+        assert layouts is pair and not ranks.flags.writeable
+        assert np.array_equal(ranks, sample)
+        choices.append((seed, stable))
+        return original(layouts, ranks, seed, stable)
+
+    def score(hands, opponents, layout, rules):
+        assert (hands, opponents) == (len(choices) - 1, len(choices))
+        return {'rows': {k: [1, 2, 3] for k in (*uncertainty.research.POPULATIONS, 'mixed')},
+                'duplicate_faces': 0}
+
+    monkeypatch.setattr(uncertainty, 'choose', choose)
+    monkeypatch.setattr(uncertainty.robustness, 'score_deal', score)
+    report = uncertainty.pilot()
+    assert choices == [(123, False), (123, True), (456, True), (456, False)]
+    assert report['design']['purpose'] == 'development'
+    assert report['design']['seed'] in uncertainty.research.DEVELOPMENT_SEEDS
+    assert report['summary']['paired_rows']['n'] == 2
+    assert all(row['paired_sample_se'] == 1 for row in report['records'])
+    times = iter([0, uncertainty.MAX_SECONDS])
+    monkeypatch.setattr(uncertainty, 'monotonic', lambda: next(times))
+    with pytest.raises(TimeoutError):
+        uncertainty.pilot()
+    assert len(choices) == 4

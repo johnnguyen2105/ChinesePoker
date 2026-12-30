@@ -84,6 +84,7 @@ def test_report_workflow_recovery_and_replay(tmp_path, reservation, monkeypatch)
     assert evidence['with']['name'] == 'ai-approved'
     assert evidence['if'] == "always() && (needs.qa.result != 'skipped')"
     recovery = next(step for step in steps if step.get('id') == 'reconcile')
+    assert recovery['env']['ISSUE_JOB'] == '${{ needs.publish-issues.result }}'
     assert 'steps.reservation.outcome' in recovery['env']['RESTORED']
     assert "steps.reconcile.outcome == 'success'" in steps[-1]['if']
     assert not any('codex-action' in str(step) for step in steps)
@@ -105,8 +106,12 @@ def test_report_workflow_recovery_and_replay(tmp_path, reservation, monkeypatch)
     monkeypatch.delenv("AI_RESEARCH_RECOVERY", raising=False)
 
     def run(outcome, qa="success", attempt=1):
-        env = dict(os.environ, GITHUB_RUN_ID="42", GITHUB_RUN_ATTEMPT=str(attempt), RESTORED=outcome, QA_JOB="success", QA_DOWNLOAD=qa, PR_JOB="success", GITHUB_STEP_SUMMARY=str(summary), PYTHONPATH=str(ROOT))
+        env = dict(os.environ, GITHUB_RUN_ID="42", GITHUB_RUN_ATTEMPT=str(attempt), RESTORED=outcome, ISSUE_JOB="success", QA_JOB="success", QA_DOWNLOAD=qa, PR_JOB="success", GITHUB_STEP_SUMMARY=str(summary), PYTHONPATH=str(ROOT))
         return subprocess.run(['bash', '-ec', recovery['run']], cwd=tmp_path, env=env, timeout=10).returncode
+    issue = core.read(source)
+    issue['findings']['one'] = {'issue_number': 23}
+    core.dump(results / 'issue-state.json', issue)
+    core.dump(results / 'issue-results.json', [{'number': 23, 'parent_issue': 20}])
     assert run('failure') != 0
     assert 'Ledger recovery required' in summary.read_text()
     assert run('success', 'failure') != 0
@@ -115,6 +120,11 @@ def test_report_workflow_recovery_and_replay(tmp_path, reservation, monkeypatch)
     (results / 'pr-results.json').unlink()
     assert run('success') != 0
     core.dump(results / 'pr-results.json', result)
+    for name in ('issue-state.json', 'issue-results.json'):
+        receipt = core.read(results / name)
+        (results / name).unlink()
+        assert run('success') != 0
+        core.dump(results / name, receipt)
     for attempt in (1, 2):
         if attempt == 2:
             digest = hashlib.sha256((folder / 'state.json').read_bytes()).hexdigest()
@@ -124,6 +134,7 @@ def test_report_workflow_recovery_and_replay(tmp_path, reservation, monkeypatch)
             monkeypatch.setenv('AI_RESEARCH_RECOVERY', '42:' + digest)
         assert run('success', attempt=attempt) == 0
         recovered = core.read(folder / 'state.json')
+        assert recovered['findings'] == issue['findings']
         assert recovered['research_reservations'] == ledger['research_reservations']
         assert recovered['publications'] == {**ledger['publications'], key: result}
         assert recovered['tasks']['one'] == snapshot['tasks']['one']
@@ -264,3 +275,43 @@ def test_existing_draft_replays_without_publishing(reservation, monkeypatch):
     for _ in range(2):
         reconcile(source, folder, results)
         assert core.read(folder / 'state.json') == snapshot
+
+
+@pytest.mark.parametrize('job', ['failure', 'skipped', 'cancelled', 'success'])
+def test_issue_job_without_receipts(tmp_path, reservation, job):
+    source, folder, _ = reservation
+    steps = yaml.safe_load((ROOT / '.github/workflows/ai-budget.yml').read_text())['jobs']['report']['steps']
+    recovery = next(step for step in steps if step.get('id') == 'reconcile')
+    env = dict(os.environ, RESTORED='success', ISSUE_JOB=job, QA_JOB='skipped', PR_JOB='skipped',
+               GITHUB_RUN_ATTEMPT='1', GITHUB_STEP_SUMMARY=str(tmp_path / 'summary'), PYTHONPATH=str(ROOT))
+    result = subprocess.run(['bash', '-ec', recovery['run']], cwd=tmp_path, env=env, timeout=10)
+    assert (result.returncode != 0) == (job == 'success')
+    assert core.read(folder / 'state.json') == core.read(source)
+
+
+@pytest.mark.parametrize('problem', ['attempt', 'missing_task', 'number', 'missing_link', 'prior', 'empty'])
+def test_issue_receipts_must_agree(reservation, problem):
+    source, folder, results = reservation
+    snapshot = core.read(source)
+    snapshot['findings']['one'] = {'issue_number': 23}
+    receipt = [{'number': 23, 'parent_issue': 20}]
+    if problem == 'attempt':
+        snapshot['tasks']['one']['attempts'] += 1
+    elif problem == 'missing_task':
+        snapshot['tasks'].clear()
+    elif problem == 'number':
+        receipt[0]['number'] = 24
+    elif problem == 'missing_link':
+        snapshot['findings'].clear()
+    elif problem == 'prior':
+        ledger = core.read(source)
+        ledger['findings']['one'] = {'issue_number': 24}
+        core.dump(source, ledger)
+    else:
+        receipt.clear()
+    core.dump(results / 'issue-state.json', snapshot)
+    core.dump(results / 'issue-results.json', receipt)
+    before = (folder / 'state.json').read_bytes()
+    with pytest.raises(ValueError, match='[Ii]ssue'):
+        reconcile(source, folder, results)
+    assert (folder / 'state.json').read_bytes() == before

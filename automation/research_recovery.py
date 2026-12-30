@@ -35,11 +35,24 @@ def apply_outcome(state, folder, results):
         raise ValueError('Invalid research reservation')
     if record['status'] != 'running':
         return
-    issue = read(results / 'issue-state.json', {})
-    if matches(record, issue.get('tasks', {}).get(task_id, {})):
+    issue_state = results / 'issue-state.json'
+    issue_results = results / 'issue-results.json'
+    if issue_state.exists() or issue_results.exists():
+        issue = read(issue_state, {})
+        if not matches(record, issue.get('tasks', {}).get(task_id, {})):
+            raise ValueError('Issue attempt does not match reservation')
         number = issue.get('findings', {}).get(task_id, {}).get('issue_number')
-        if type(number) is int and number > 0:
-            state['findings'].setdefault(task_id, {'issue_number': number})
+        if issue_results.exists():
+            receipts = read(issue_results)
+            if (not isinstance(receipts, list) or len(receipts) != 1 or not isinstance(receipts[0], dict)
+                    or type(receipts[0].get('number')) is not int or receipts[0]['number'] != number):
+                raise ValueError('Issue receipt does not match the issue checkpoint')
+        # A failed publisher can leave the original task without a child issue.
+        if number is not None:
+            prior = state['findings'].get(task_id, {}).get('issue_number')
+            if type(number) is not int or number <= 0 or (prior is not None and prior != number):
+                raise ValueError('Invalid or conflicting research issue number')
+            state['findings'].setdefault(task_id, {})['issue_number'] = number
 
     # Only the publication job supplies this directory. Never copy its ledger.
     snapshot = read(results / 'pr-state.json', {})

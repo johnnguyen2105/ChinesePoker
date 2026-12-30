@@ -188,6 +188,7 @@ def test_prompt_excludes_raw_github_context_and_bounds_inline_task(tmp_path):
 
 
 def test_budget_reservation_upload_precedes_ai_and_survives_cancelled_run(tmp_path, monkeypatch):
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'owner/project')
     import io,zipfile,urllib.request
     from automation import orchestrator
     from automation.state_manager import StateManager
@@ -201,7 +202,7 @@ def test_budget_reservation_upload_precedes_ai_and_survives_cancelled_run(tmp_pa
                 return {'artifacts':[{'id':42,'expired':False,'workflow_run':{'id':99}}]} if 'name=ai-budget-reservation' in path else {'artifacts':[]}
             return {'conclusion':'cancelled','head_branch':'main','event':'schedule',
                     'path':'.github/workflows/ai-daily-maintenance.yml',
-                    'head_repository':{'full_name':'simparya/ChinesePoker'}}
+                    'head_repository':{'full_name':'owner/project'}}
     class Response(io.BytesIO):
         def __enter__(self): return self
         def __exit__(self,*args): self.close()

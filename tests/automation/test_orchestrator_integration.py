@@ -40,13 +40,15 @@ def test_prepare_uses_repository_scoped_api_paths(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('conclusion,problem', [
     ('success', None), ('failure', None), ('cancelled', None),
-    ('success', 'missing'), ('success', 'ambiguous'), ('success', 'oversized'),
+    ('failure', 'unreconciled'), ('success', 'missing'), ('success', 'ambiguous'), ('success', 'oversized'),
 ])
 def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, monkeypatch, conclusion, problem):
     import urllib.request
     ledger = {'version': 1, 'tasks': {'done': {'status': 'completed', 'attempts': 1},
                                    'pending': {'status': 'running', 'attempts': 1}},
               'findings': {}, 'publications': {}, 'history': []}
+    if problem == 'unreconciled':
+        ledger['research_attempt'] = 'pending'
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
         if problem != 'missing':
@@ -60,7 +62,8 @@ def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, mon
     class API:
         def request(self, method, path):
             if path.startswith('/repos/simparya/ChinesePoker/actions/artifacts?'):
-                return {'artifacts': [{'id': i, 'expired': False, 'workflow_run': {'id': 42}}
+                name = 'ai-budget-reservation' if problem == 'unreconciled' else 'ai-state'
+                return {'artifacts': [{'id': i, 'name': name, 'expired': False, 'workflow_run': {'id': 42}}
                                       for i in (14, 15)]}
             assert path == '/repos/simparya/ChinesePoker/actions/runs/42'
             return {'conclusion': conclusion, 'head_branch': 'main', 'event': 'schedule',

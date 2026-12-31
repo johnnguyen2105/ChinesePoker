@@ -91,3 +91,5 @@ vectors and the scenario digest matched Day 4.
 
 This is development evidence from a reused seed. No held-out deals were
 opened. The result does not justify a promotion trial for this tie-break.
+
+See the [Day 6 paired replication](paired-replication.md) for a fresh development sample and independent policy snapshots.

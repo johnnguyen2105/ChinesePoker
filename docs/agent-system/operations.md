@@ -68,6 +68,40 @@ that archive is newest.
    gone and compare the resulting ledger with the reconciled record before
    re-enabling paid work.
 
+### Recover a research attempt
+
+An active research reservation records spending but cannot replace a missing
+`ai-state`. When the report cannot verify the reservation or its receipts,
+keep paid work paused. Preserve artifacts promptly. QA and publisher evidence
+expires after 30 days, earlier than the 90-day reservation.
+
+1. Confirm this is the newest affected trusted run and has no later work to
+   preserve. Use its pinned controller revision. Extract the original
+   `ai-budget-reservation` into a fresh `.controller` directory, `ai-approved`
+   into `.ai-run`, and `ai-issue-results` and `ai-pr-results` into
+   `.publications`. Omit artifacts only for jobs that did not run. Never run
+   artifact code or substitute a downstream ledger for the reservation.
+2. From the trusted checkout, run the following offline. It replaces the
+   scratch ledger in `.ai-run`. Running it twice with identical inputs should
+   produce the same SHA-256 without contacting a model or publisher.
+
+   ```sh
+   python -m automation.research_recovery --reservation .controller/state.json --run-dir .ai-run --results .publications
+   ```
+
+3. Compare the result with the original charges, attempt number, start time,
+   QA decision and GitHub draft. A mypy error and an unavailable checker have
+   separate refusal reasons. Interruptions and a verified zero-PR deferral
+   leave the attempt running. Stop if receipts are missing, conflict or show
+   only a partial publication.
+4. If the original report failed before uploading `ai-state`, set the Actions
+   variable `AI_RESEARCH_RECOVERY` to `RUN_ID:SHA256` using the reviewed
+   digest. Rerun **only the report job** of that same run. It reconstructs
+   state from GitHub's original artifacts and checks the digest before upload.
+   Existing research checkpoints cannot be overwritten. Remove the variable,
+   verify the uploaded ledger matches, then perform the unpaid verification
+   above. If the original artifacts cannot be retrieved, keep paid work paused.
+
 Issue fingerprints match both open and closed issues; matching closed work should
 be reviewed rather than silently refiled. Dedicated repair/feature branch names
 and publication metadata provide additional idempotence. A failed evidence replay

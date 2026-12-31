@@ -22,13 +22,14 @@ def test_workflow_read_and_write_credentials_are_separate(monkeypatch):
 
 
 def test_prepare_uses_repository_scoped_api_paths(tmp_path, monkeypatch):
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'owner/project')
     class API:
         def list_issues(self, state):
             assert state == 'all'; return []
         def list_pulls(self, state):
             assert state == 'all'; return []
         def request(self, method, path):
-            assert path.startswith('/repos/simparya/ChinesePoker/actions/runs')
+            assert path.startswith('/repos/owner/project/actions/runs')
             return {'workflow_runs': []}
     monkeypatch.setattr(orchestrator, 'client', lambda **kwargs: API())
     monkeypatch.setattr(orchestrator, 'git', lambda *args: 'a' * 40 if args[:1] == ('rev-parse',) else '')
@@ -40,13 +41,16 @@ def test_prepare_uses_repository_scoped_api_paths(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('conclusion,problem', [
     ('success', None), ('failure', None), ('cancelled', None),
-    ('success', 'missing'), ('success', 'ambiguous'), ('success', 'oversized'),
+    ('failure', 'unreconciled'), ('success', 'missing'), ('success', 'ambiguous'), ('success', 'oversized'),
 ])
 def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, monkeypatch, conclusion, problem):
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'owner/project')
     import urllib.request
     ledger = {'version': 1, 'tasks': {'done': {'status': 'completed', 'attempts': 1},
                                    'pending': {'status': 'running', 'attempts': 1}},
               'findings': {}, 'publications': {}, 'history': []}
+    if problem == 'unreconciled':
+        ledger['research_attempt'] = 'pending'
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
         if problem != 'missing':
@@ -59,13 +63,14 @@ def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, mon
         archive.writestr('state.json', json.dumps(ledger))
     class API:
         def request(self, method, path):
-            if path.startswith('/repos/simparya/ChinesePoker/actions/artifacts?'):
-                return {'artifacts': [{'id': i, 'expired': False, 'workflow_run': {'id': 42}}
+            if path.startswith('/repos/owner/project/actions/artifacts?'):
+                name = 'ai-budget-reservation' if problem == 'unreconciled' else 'ai-state'
+                return {'artifacts': [{'id': i, 'name': name, 'expired': False, 'workflow_run': {'id': 42}}
                                       for i in (14, 15)]}
-            assert path == '/repos/simparya/ChinesePoker/actions/runs/42'
+            assert path == '/repos/owner/project/actions/runs/42'
             return {'conclusion': conclusion, 'head_branch': 'main', 'event': 'schedule',
                     'path': '.github/workflows/ai-daily-maintenance.yml',
-                    'head_repository': {'full_name': 'simparya/ChinesePoker'}}
+                    'head_repository': {'full_name': 'owner/project'}}
     class Response(io.BytesIO):
         def __enter__(self): return self
         def __exit__(self, *args): self.close()
@@ -74,7 +79,7 @@ def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, mon
         downloads.append(request.full_url)
         if request.full_url.endswith('/14/zip'):
             return Response(older.getvalue())
-        assert request.full_url == 'https://api.github.com/repos/simparya/ChinesePoker/actions/artifacts/15/zip'
+        assert request.full_url == 'https://api.github.com/repos/owner/project/actions/artifacts/15/zip'
         assert request.get_header('Authorization') == 'Bearer synthetic-read-credential'
         return Response(buffer.getvalue())
     monkeypatch.setattr(orchestrator, 'client', lambda **kwargs: API())
@@ -138,6 +143,7 @@ def test_finalize_requires_mypy_and_exact_reviewed_patch(tmp_path, monkeypatch, 
 
 
 def test_restore_ignores_state_artifacts_from_untrusted_branch(tmp_path, monkeypatch):
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'owner/project')
     import urllib.request
     class API:
         def request(self, method, path):
@@ -145,7 +151,7 @@ def test_restore_ignores_state_artifacts_from_untrusted_branch(tmp_path, monkeyp
                 return {'artifacts': [{'id': 15, 'expired': False, 'workflow_run': {'id': 42}}]}
             return {'conclusion': 'success', 'head_branch': 'untrusted-feature', 'event': 'pull_request',
                     'path': '.github/workflows/ai-daily-maintenance.yml',
-                    'head_repository': {'full_name': 'simparya/ChinesePoker'}}
+                    'head_repository': {'full_name': 'owner/project'}}
     monkeypatch.setattr(orchestrator, 'client', lambda **kwargs: API())
     monkeypatch.setattr('automation.safe_http.open_artifact', lambda *args, **kwargs: pytest.fail('Untrusted artifact downloaded'))
     run = tmp_path / 'run'

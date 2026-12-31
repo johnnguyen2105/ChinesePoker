@@ -38,6 +38,7 @@ def ready_base(branch, target):
 
 def decision(context, checks, state, config, mode, *, key_available, manual, allow_paid, now=None):
     from .research_ledger import next_task, recover_plan
+    state.state.pop("research_attempt", None)
     now = datetime.now(ZONE) if now is None else now.astimezone(ZONE)
     result = {'run_ai': False, 'allow_implementation': False, 'mode': mode,
               'role': 'feature-researcher', 'max_calls': 0, 'work_kind': 'research', 'fingerprint': None}
@@ -80,6 +81,7 @@ def decision(context, checks, state, config, mode, *, key_available, manual, all
     reservations[day.isoformat()] = {'calls': 2, 'cents': 2 * call_cents}
     state.state['research_reservations'] = dict(sorted(reservations.items())[-28:])
     state.state['tasks'][task['task_id']]['specification'] = task
+    state.state['research_attempt'] = task['task_id']
     state.save()
     return dict(result, run_ai=True, allow_implementation=True, max_calls=2,
                 research_task=task, fingerprint=task['task_id'], reason='Reserved coding and independent QA')

@@ -34,7 +34,7 @@ POPULATIONS = {
 }
 ROOT = Path(__file__).resolve().parents[1]
 MAX_DEALS, MAX_BUDGET, MAX_SECONDS = 64, 24, 900
-DEVELOPMENT_SEEDS = frozenset({9182, 82001})
+DEVELOPMENT_SEEDS = frozenset({9182, 82001, 82006})
 OPPONENT_MC_BUDGET = 4
 REGISTERED_REFEREE_FILES = (
     'evaluation/research_registration.py',
@@ -57,14 +57,20 @@ from agents.orchestrator import Orchestrator
 from game.hand_ranking import Rules
 p = json.load(sys.stdin)
 agent = Orchestrator(Rules(**p['rules']), mixture=p['mixture'])
-if p['method'] == 'experimental':
+if p['method'] in ('experimental', 'stable_ties'):
     from agents.research_candidate import decide as experimental_decide
 out = []
 for hand, ranks, seed in p['observations']:
     numbers = np.asarray(ranks, dtype=np.int64)
     sample = np.frombuffer(numbers.tobytes(), dtype=np.int64).reshape(numbers.shape)
     started = time.perf_counter()
-    if p['method'] == 'experimental':
+    if p['method'] == 'stable_ties':
+        # Development replication only. Registered methods remain unchanged.
+        from agents.reward import verify_estimate
+        decision = experimental_decide(agent.searcher.search(tuple(hand)), p['mixture'],
+                                       np.random.default_rng(seed), sample, stable_ties=True)
+        verify_estimate(tuple(hand), agent.rules, decision, sample)
+    elif p['method'] == 'experimental':
         decision = experimental_decide(agent.searcher.search(tuple(hand)), p['mixture'],
                                        np.random.default_rng(seed), sample)
     else:
